@@ -1,0 +1,31 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core",
+    "crates/protocol",
+    "crates/launcher",
+    "crates/native-bridge",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+
+[workspace.dependencies]
+base64 = "0.22"
+crc32fast = "1.4"
+rand_08 = { package = "rand", version = "0.8" }
+rcgen = "0.13"
+rsa = { version = "0.9", features = ["sha2"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+rustls = "0.23"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+thiserror = "2.0"
+tokio = { version = "1.41", features = ["full"] }
+tokio-rustls = "0.26"
+
+[profile.dev.package.teyvat-native-bridge]
+opt-level = 2

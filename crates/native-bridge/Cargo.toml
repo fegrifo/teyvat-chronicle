@@ -1,0 +1,12 @@
+[package]
+name = "teyvat-native-bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "teyvat_native_bridge"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+teyvat-core = { path = "../core" }
