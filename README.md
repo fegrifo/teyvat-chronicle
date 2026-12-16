@@ -1,108 +1,112 @@
 # Teyvat Chronicle (WIP)
 
 > **Status: Work In Progress (WIP)**  
-> Este repositório é um projeto experimental em Rust de servidor local/offline, launcher e ponte nativa IL2CPP voltado para pesquisa de interoperabilidade com o cliente **7.2.0**. **Não está jogável de ponta a ponta ainda** — veja [docs/07-known-failures-and-ground-truth.md](docs/07-known-failures-and-ground-truth.md) para o registro honesto do que funciona e do que ainda falha em runtime.
+> This repository is an experimental Rust project comprising a local/offline server, launcher, and IL2CPP native bridge aimed at interoperability research with the **7.2.0** client. **It is not playable end-to-end yet** — see [docs/07-known-failures-and-ground-truth.md](docs/07-known-failures-and-ground-truth.md) for an honest record of what currently works and what still fails at runtime.
 
-## O que é o projeto
+## What This Project Is
 
-`teyvat-chronicle` reúne quatro crates em um único workspace Cargo:
+`teyvat-chronicle` brings together four crates in a single Cargo workspace:
 
-- **`crates/core` (`teyvat-core`)**: núcleo determinístico em tempo fixo (`20 Hz`, `FIXED_DT_MS = 50`), máquina de combate/EGT, atores (`AvatarActor`, `MonsterActor`, `GadgetActor`), runtime Lua (`mlua`), indexador de recursos e persistência em **SQLite WAL** (`event_log` append-only + snapshots `.dat` com CRC32).
-- **`crates/protocol` (`teyvat-protocol`)**: servidor HTTP/HTTPS de dispatch, transporte KCP e codecs/handlers de pacotes para a build `7.2.0`.
-- **`crates/launcher` (`teyvat-launcher`)**: preparação de ambiente isolado (`client-runtime`), redirecionamento de rede local e launch do cliente sob Wine/Proton.
-- **`crates/native-bridge` (`teyvat-native-bridge`)**: `cdylib` (`x86_64-pc-windows-gnu`) carregada via proxy `Astrolabe.dll` para inspeção de memória IL2CPP em runtime, relocação AOT de trampolines e probes de pacotes.
-
----
-
-## Por que Rust (Leveza e Ergonomia)
-
-Durante o desenvolvimento na `7.2.0`, a arquitetura em Rust mostrou-se significativamente **mais leve e fácil de trabalhar** em comparação com stacks tradicionais baseados em JVM + banco externo:
-
-- **Zero dependências externas de runtime**: sem JVM, sem MongoDB/Redis; um único workspace Cargo gera binários nativos e usa **SQLite embarcado (WAL)** para campanhas, `event_log` e saves `.dat`.
-- **Iteração rápida e determinística**: compilação incremental rápida e suíte de testes unitários/integrados via `cargo test --workspace` executando em segundos sem subir banco ou servidor externo.
-- **Controle direto de memória e FFI**: a mesma base de tipos (`teyvat-core`) conversa diretamente com o servidor KCP e com a DLL nativa `x86_64` injetada no processo do jogo sob Wine.
+- **`crates/core` (`teyvat-core`)**: deterministic fixed-timestep simulation core (`20 Hz`, `FIXED_DT_MS = 50`), elemental gauge/combat state machine, actors (`AvatarActor`, `MonsterActor`, `GadgetActor`), Lua runtime (`mlua`), resource indexer, and **SQLite WAL** persistence (append-only `event_log` + CRC32 `.dat` snapshots).
+- **`crates/protocol` (`teyvat-protocol`)**: local HTTP/HTTPS dispatch server, UDP/KCP transport, and packet codecs/handlers targeting build `7.2.0`.
+- **`crates/launcher` (`teyvat-launcher`)**: isolated runtime staging (`client-runtime`), local dispatch redirection, and Wine/Proton launch orchestration.
+- **`crates/native-bridge` (`teyvat-native-bridge`)**: `cdylib` (`x86_64-pc-windows-gnu`) loaded via an `Astrolabe.dll` plugin proxy for live IL2CPP memory inspection, AOT-relocated trampolines, and packet probes.
 
 ---
 
-## Conquistas Técnicas na Build `7.2.0`
+## Why Rust (Lighter & Easier to Iterate On)
 
-Mesmo em estado WIP, o projeto alcançou marcos de engenharia reversa e runtime na `7.2.0` documentados em [docs/06-native-dll-architecture.md](docs/06-native-dll-architecture.md) e [docs/07-known-failures-and-ground-truth.md](docs/07-known-failures-and-ground-truth.md):
+During development on `7.2.0`, the Rust architecture proved significantly **lighter and easier to work with** than traditional JVM + external database stacks:
 
-1. **Estabilidade além da barreira de ~83s do `mhypbase.dll` via proxy `Astrolabe.dll`**:
-   - O uso de `version.dll` na raiz disparava encerramento pelo watchdog em ~83s; migrar para `GenshinImpact_Data/Plugins/Astrolabe.dll` (encadeando 47 exports para `Astrolabe_chain.dll`) manteve o cliente estável por **8–9+ minutos** em mundo aberto sob Wine.
-2. **Scanner de RAM ao vivo da metadata descriptografada e tabela `MethodPointers` v24**:
-   - Na `7.2.0`, `global-metadata.dat` fica criptografado em disco (`MHY\0`) e não há `UserAssembly.dll` separada (a seção `il2cpp` fica fundida ao `GenshinImpact.exe`).
-   - O scanner localizou em RAM a metadata descriptografada (`0x50000001000`, `49.336.320` bytes) e a tabela `methodPointers` (`0x142ba8000`, `357.765` entradas) sem causar *crash*, exportando `il2cpp_7.2.0_manifest.json` (74 classes) e `metadata_decrypted_7.2.0.bin`.
-3. **Hooks gerenciados (`MethodInfo->methodPointer` + vtable) e Trampoline com relocação do guard IL2CPP**:
-   - Hook em `UnityEngine.UI.Text::set_text` substituindo ao vivo o banner `OSRELWin7.2.0_R...` na tela de login por `Teyvat_Chronicle_Build0.1.0_Patch7.2.0`.
-   - `TrampolineHook::install_relocated` com suporte a prólogos SSE (`movaps`/`movups`/`movss`) e relocação automática do guard estático do IL2CPP (`80 3d <disp32> 00` — `cmp byte ptr [rip+disp32], 0`), preservando `rcx..r9` e `xmm0..xmm3` via `global_asm!`.
-4. **Descoberta de divergências reais de protocolo da `7.2.0` contra o binário**:
-   - Disassembly direto dos roteadores `cmd_id` na seção `il2cpp` combinado com *probes* ao vivo (`pkt:*_handler`) comprovou *field numbers* reais da `7.2.0` que divergem de referências públicas (como `LifeStateChangeNotify` `7450` usando field `4` = `entity_id` e field `10` = `life_state` em `0x150656640`, em vez de `10` e `13`; e `OFJJKLDK` `0x154204e60` usando bitmask `u16` `r15d - 0x5d16` + S-box em `2257`).
+- **Zero external runtime dependencies**: no JVM, no MongoDB/Redis; a single Cargo workspace builds native binaries and uses **embedded SQLite (WAL)** for campaigns, `event_log`, and `.dat` saves.
+- **Fast, deterministic iteration**: incremental builds and the unit/integration test suite (`cargo test --workspace`) run in seconds without booting external databases or services.
+- **Direct memory & FFI control**: the same core types (`teyvat-core`) drive both the KCP protocol server and the `x86_64` native DLL running inside the game process under Wine.
 
 ---
 
-## Limitações Conhecidas (Estado Atual)
+## Technical Achievements on Build `7.2.0`
 
-O projeto ainda possui lacunas críticas documentadas em [docs/07-known-failures-and-ground-truth.md](docs/07-known-failures-and-ground-truth.md):
+Even in WIP state, the project achieved concrete reverse-engineering and runtime milestones on `7.2.0` documented in [docs/06-native-dll-architecture.md](docs/06-native-dll-architecture.md) and [docs/07-known-failures-and-ground-truth.md](docs/07-known-failures-and-ground-truth.md):
 
-- Barra de HP visual dos monstros (`23211`), números de dano (`2257`), animação de morte (`7450`) e despawn (`1530`) ainda não refletem corretamente na tela em combate ao vivo.
-- Baús/gadgets (`4469` / `4303`), liberação da Estátua dos Sete e sequência completa de quests do prólogo (`7876` / `9454` / `25666`) ainda precisam de validação dos *field numbers* contra os `MergeFrom` reais da `7.2.0`.
+1. **Bypassing `mhypbase.dll`'s ~83s watchdog exit via `Astrolabe.dll` proxy**:
+   - Placing `version.dll` in the game root triggered a ~83s watchdog exit; migrating to `GenshinImpact_Data/Plugins/Astrolabe.dll` (forwarding 47 exports to `Astrolabe_chain.dll`) kept the client stable for **8–9+ minutes** in the open world under Wine.
+2. **Live RAM scanner for decrypted metadata and v24 `MethodPointers`**:
+   - On `7.2.0`, `global-metadata.dat` is encrypted on disk (`MHY\0`) and there is no separate `UserAssembly.dll` (the `il2cpp` section is merged into `GenshinImpact.exe`).
+   - The scanner located decrypted metadata in RAM (`0x50000001000`, `49,336,320` bytes) and the master `methodPointers` table (`0x142ba8000`, `357,765` entries) without crashing, exporting `il2cpp_7.2.0_manifest.json` (74 classes) and `metadata_decrypted_7.2.0.bin`.
+3. **Managed hooks (`MethodInfo->methodPointer` + vtable) and IL2CPP-guard-relocated trampolines**:
+   - Hooked `UnityEngine.UI.Text::set_text` to replace the `OSRELWin7.2.0_R...` login screen banner live with `Teyvat_Chronicle_Build0.1.0_Patch7.2.0`.
+   - Implemented `TrampolineHook::install_relocated` supporting SSE prologues (`movaps`/`movups`/`movss`) and relocating IL2CPP's static init guard (`80 3d <disp32> 00` — `cmp byte ptr [rip+disp32], 0`) while preserving `rcx..r9` and `xmm0..xmm3` via `global_asm!`.
+4. **Binary-verified protocol divergences on `7.2.0`**:
+   - Direct offline disassembly of `il2cpp` `cmd_id` routers combined with live `pkt:*_handler` probes proved real `7.2.0` field numbers that differ from public reference implementations (e.g., `LifeStateChangeNotify` `7450` uses field `4` = `entity_id` and field `10` = `life_state` in `0x150656640`, rather than `10` and `13`; and `OFJJKLDK` `0x154204e60` uses a `u16` bitmask `r15d - 0x5d16` + S-box in `2257`).
 
 ---
 
-## Recursos Necessários e Onde Colocá-los
+## Known Limitations (Current State)
 
-Este repositório **não inclui** arquivos proprietários do jogo (binários, Excels, scripts de cena, chaves ou saves). Para rodar o servidor, os testes integrados dependentes de dados e o launcher, forneça seus próprios arquivos da build **7.2.0** nos diretórios abaixo:
+Critical gaps remain and are tracked in [docs/07-known-failures-and-ground-truth.md](docs/07-known-failures-and-ground-truth.md):
 
-### 1. Recursos de Dados do Mundo (`v7.2/resources`)
-Coloque os dados extraídos da build `7.2.0` em:
+- Monster visual HP bars (`23211`), floating damage numbers (`2257`), death animations (`7450`), and entity despawn (`1530`) do not yet update properly on screen during live combat.
+- World chests/gadgets (`4469` / `4303`), Statue of the Seven activation, and the full prologue quest chain (`7876` / `9454` / `25666`) still require field-number validation against `7.2.0` `MergeFrom` implementations.
+
+---
+
+## Required Resources & Where to Place Them
+
+This repository **does not include** any proprietary game files (binaries, Excels, scene scripts, keys, or saves). To run the server, data-dependent integration tests, and launcher, supply your own **7.2.0** files in the directories below:
+
+### 1. World Data Resources (`v7.2/resources`)
+Place the extracted `7.2.0` data files at:
 
 ```text
 ~/.local/share/teyvat-chronicle/v7.2/resources/
-├── ExcelBinOutput/      # JSONs de configuração (Avatar, Monster, Weapon, Reliquary, Gacha, ScenePoint, etc.)
-├── BinOutput/           # Configs de Quest, Gadget, etc. (ex.: BinOutput/Quest/*.json)
+├── ExcelBinOutput/      # Config JSONs (Avatar, Monster, Weapon, Reliquary, Gacha, ScenePoint, etc.)
+├── BinOutput/           # Quest/Gadget configs (e.g. BinOutput/Quest/*.json)
 └── Scripts/
     └── Scene/
-        └── 3/           # Scripts Lua de cena (ex.: scene3_group*.lua, scene3_point.json)
+        └── 3/           # Scene Lua scripts (e.g. scene3_group*.lua, scene3_point.json)
 ```
 
-> Nota: `teyvat-protocol` também aceita `./resources/Scripts/Scene/3` ou `~/.local/share/teyvat-chronicle/resources/Scripts/Scene/3` como fallback para scripts de cena, mas o padrão unificado do workspace é `~/.local/share/teyvat-chronicle/v7.2/resources/`.
+> Note: `teyvat-protocol` also checks `./resources/Scripts/Scene/3` and `~/.local/share/teyvat-chronicle/resources/Scripts/Scene/3` as fallbacks for scene scripts, but the unified default path across the workspace is `~/.local/share/teyvat-chronicle/v7.2/resources/`.
 
-### 2. Cliente 7.2.0 e Runtime Isolado (`client-runtime`)
-O launcher prepara e isola a execução do cliente em:
+### 2. 7.2.0 Client & Isolated Runtime (`client-runtime`)
+The launcher stages and isolates client execution in:
 
 ```text
 ~/.local/share/teyvat-chronicle/client-runtime/
 ├── GenshinImpact.exe
 ├── GenshinImpact_Data/
 │   └── Plugins/
-│       ├── Astrolabe.dll        # Proxy gerado/copiado a partir de teyvat_native_bridge.dll
-│       └── Astrolabe_chain.dll  # Astrolabe.dll original renomeada para encadeamento
-└── ... (demais arquivos do cliente 7.2.0)
+│       ├── Astrolabe.dll        # Proxy built/copied from teyvat_native_bridge.dll
+│       └── Astrolabe_chain.dll  # Original Astrolabe.dll renamed for export forwarding
+└── ... (remaining 7.2.0 client files)
 ```
 
-Opcionalmente, se utilizar o patch auxiliar em cache esperado por `redirect.rs`:
+Optionally, if using the cached auxiliary patch expected by `redirect.rs`:
 - `~/.local/share/teyvat-chronicle/v7.2/.patch_cache/astrolabe_v5.dll`
 
 ---
 
-## Compilação e Testes
+## Building and Testing
 
 ```bash
-# Rodar a suíte de testes do workspace
+# Run the workspace test suite
 cargo test --workspace
 
-# Compilar a DLL nativa para Windows x86_64 (usada sob Wine)
+# Build the Windows x86_64 native bridge DLL (used under Wine)
 cargo build -p teyvat-native-bridge --target x86_64-pc-windows-gnu --release
 ```
 
-## Documentação
+## Documentation
 
+- [docs/00-objectives.md](docs/00-objectives.md)
+- [docs/01-architecture.md](docs/01-architecture.md)
+- [docs/02-legal-and-cleanroom.md](docs/02-legal-and-cleanroom.md)
+- [docs/03-development-roadmap.md](docs/03-development-roadmap.md)
 - [docs/04-object-architecture-and-community-contrib.md](docs/04-object-architecture-and-community-contrib.md)
 - [docs/05-telemetry-and-cleanroom-playbook.md](docs/05-telemetry-and-cleanroom-playbook.md)
 - [docs/06-native-dll-architecture.md](docs/06-native-dll-architecture.md)
 - [docs/07-known-failures-and-ground-truth.md](docs/07-known-failures-and-ground-truth.md)
 
-## Licença
+## License
 
-Consulte os arquivos de licença e cabeçalhos do projeto (`AGPL-3.0-or-later`).
+See the project license headers (`AGPL-3.0-or-later`).

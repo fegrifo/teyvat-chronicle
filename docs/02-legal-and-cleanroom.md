@@ -1,26 +1,26 @@
-# 02 — Diretrizes Legais, Segurança e Distribuição
+# 02 — Legal, Security, and Distribution Guidelines
 
-Este documento define os limites práticos para manter o **Teyvat Chronicle** distribuível, auditável, seguro e livre de redistribuição de propriedade intelectual de terceiros.
+This document defines the practical boundaries that keep **Teyvat Chronicle** distributable, auditable, safe, and free of third-party intellectual property redistribution.
 
-## 1. O que NUNCA entra no repositório nem nos binários distribuídos
+## 1. What NEVER Enters the Repository or Distributed Binaries
 
-- Executáveis, DLLs, bibliotecas ou binários do cliente oficial.
-- Assets extraídos do jogo (modelos 3D, texturas, áudios, vídeos, shaders, `AssetBundles`, arquivos `.blk` ou `.pck`).
-- Dumps brutos de tabelas proprietárias (`ExcelBinOutput`, `BinOutput`, `TextMap`, diálogos oficiais).
-- Injetores de DLL, patches binários ou rotinas de adulteração de memória contra executáveis protegidos de terceiros.
+- Official client executables, DLLs, libraries, or binaries.
+- Extracted game assets (3D models, textures, audio, video, shaders, `AssetBundles`, `.blk` or `.pck` files).
+- Raw dumps of proprietary tables (`ExcelBinOutput`, `BinOutput`, `TextMap`, official dialogues).
+- Keys, saves, or personal local paths.
 
-## 2. Licenciamento (`AGPL-3.0-or-later`) e Interoperabilidade Limpa
+## 2. Licensing (`AGPL-3.0-or-later`) and Clean Interoperability
 
-- O workspace Rust (`crates/core`, `crates/protocol`, `crates/launcher`) é licenciado sob **`AGPL-3.0-or-later`**, garantindo compatibilidade jurídica aberta no ecossistema de servidores locais/LAN enquanto permanece um **binário nativo único em Rust + SQLite WAL** (sem dependências externas de banco de dados).
-- As chaves criptográficas locais do servidor (`SigningKey.der`, `dispatchKey.bin`, `dispatchSeed.bin`) são geradas e mantidas localmente no diretório de dados do usuário (`~/.local/share/teyvat-chronicle/keys/` ou `./keys/`), sem caminhos relativos acoplados a repositórios externos.
-- O Launcher inicializa o executável configurado pelo usuário exclusivamente por variáveis padrão do sistema operacional (`HTTP_PROXY`, `HTTPS_PROXY`, `WINEPREFIX`, `STEAM_COMPAT_DATA_PATH`), exigindo um cliente de desenvolvimento/comunidade já compatível com proxy/dispatch customizado para conexões locais.
+- The Rust workspace is licensed under **`AGPL-3.0-or-later`**, ensuring open legal compatibility in the local/LAN server ecosystem while remaining a **native Rust + SQLite WAL** stack with no external database dependencies.
+- Local server cryptographic keys (`SigningKey.der`, `dispatchKey.bin`, `dispatchSeed.bin`) are generated and stored locally in the user's data directory (`~/.local/share/teyvat-chronicle/keys/` or `./keys/`).
+- The Launcher starts the user-configured executable using standard OS environment variables (`HTTP_PROXY`, `HTTPS_PROXY`, `WINEPREFIX`, `STEAM_COMPAT_DATA_PATH`).
 
-## 3. Identidade e Marca
+## 3. Identity and Trademarks
 
-- **Não usar marcas registradas** no nome do projeto, executáveis, domínios ou interfaces.
-- Deixar explícito no `README.md` que o software é um servidor local/LAN e gerenciador de campanhas independente, sem vínculo com a desenvolvedora original e sem qualquer interação com servidores oficiais.
+- **Do not use trademarks** in project names, executables, domains, or UIs.
+- State clearly in `README.md` that the software is an independent local/LAN server and campaign manager with no affiliation with the original developer and no interaction with official servers.
 
-## 4. Limite da Estratégia de Eventos Antigos
+## 4. Scope of Legacy Event Reconstruction
 
-- Eventos antigos cujas interfaces ainda existam ou dependam apenas de quests, spawns de mundo, domínios e lojas são reproduzidos diretamente pelo servidor.
-- Eventos antigos cujas UIs exclusivas não existam na versão-alvo (`4.0.0`) são adaptados server-side (missões no mundo aberto + desafios + recompensas históricas), preservando a progressão sem distribuir assets antigos.
+- Legacy events whose UIs still exist or that rely on quests, world spawns, domains, and shops are reproduced directly by the server.
+- Legacy events whose exclusive UIs do not exist in the target client are adapted server-side (open-world quests + challenges + historical rewards), preserving progression without distributing legacy assets.

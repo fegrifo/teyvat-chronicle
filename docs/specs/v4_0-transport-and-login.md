@@ -1,37 +1,37 @@
-# Relatório Clean-Room: Transporte KCP, Cifra XOR e Fluxo de Login (`4.0.0`)
+# Clean-Room Report: KCP Transport, XOR Cipher, and Login Flow (`4.0.0`)
 
-> **Origem:** Especificação funcional gerada a partir do Ambiente A (pesquisa isolada), sem cópia de código-fonte de terceiros.
+> **Origin:** Functional specification generated from isolated analysis, without copying third-party source code.
 
-## 1. Handshake UDP (Pré-KCP)
+## 1. UDP Handshake (Pre-KCP)
 
-O cliente envia um datagrama UDP de **20 bytes** em big-endian:
+The client sends a **20-byte** big-endian UDP datagram:
 * `[0..4]` `magic_head`: `0x000000FF` (Connect), `0x00000145` (Accept), `0x00000194` (Disconnect)
-* `[4..8]` `conv`: ID de conversa KCP (0 na requisição inicial; atribuído pelo servidor no Accept)
-* `[8..12]` `token`: Token de sessão KCP
-* `[12..16]` `data`: Identificador/enet enviado pelo cliente e ecoado pelo servidor
-* `[16..20]` `magic_tail`: `0xFFFFFFFF` no Connect, `0x14514545` no Accept
+* `[4..8]` `conv`: KCP conversation ID (0 on initial request; assigned by server on Accept)
+* `[8..12]` `token`: KCP session token
+* `[12..16]` `data`: enet identifier sent by the client and echoed by the server
+* `[16..20]` `magic_tail`: `0xFFFFFFFF` on Connect, `0x14514545` on Accept
 
-## 2. Segmentos KCP (24 bytes de cabeçalho, little-endian)
+## 2. KCP Segments (24-byte header, little-endian)
 
-Após o handshake, todos os datagramas carregam um ou mais segmentos KCP:
-* `conv` (`u32`), `cmd` (`u8`: `81`=PUSH, `82`=ACK, `83`=WASK, `84`=WINS), `frg` (`u8`: fragmentos restantes), `wnd` (`u16`), `ts` (`u32`), `sn` (`u32`), `una` (`u32`), `len` (`u32`), seguidos por `len` bytes de payload.
-* Quando `frg > 0`, os fragmentos consecutivos de `PUSH` devem ser remontados até `frg == 0` antes de entregar o frame completo ao decodificador de pacotes.
+After the handshake, all datagrams carry one or more KCP segments:
+* `conv` (`u32`), `cmd` (`u8`: `81`=PUSH, `82`=ACK, `83`=WASK, `84`=WINS), `frg` (`u8`: remaining fragments), `wnd` (`u16`), `ts` (`u32`), `sn` (`u32`), `una` (`u32`), `len` (`u32`), followed by `len` payload bytes.
+* When `frg > 0`, consecutive `PUSH` fragments must be reassembled until `frg == 0` before passing the complete frame to the packet decoder.
 
-## 3. Enquadramento de Pacotes e Cifra XOR
+## 3. Packet Framing & XOR Cipher
 
-* Todo frame remontado é cifrado por XOR byte a byte (`buf[i] ^= key[i % key.len()]`).
-* **Transição de chave:**
-  * Estado inicial (`WAITING_FOR_TOKEN`): usa a **chave de dispatch** para decodificar `GetPlayerTokenReq` e cifrar `GetPlayerTokenRsp`.
-  * Após `GetPlayerTokenRsp` (que envia o `secret_key_seed: u64`), a sessão deriva uma chave XOR de **4096 bytes** via MT19937-64:
+* Every reassembled frame is XOR-encrypted byte-by-byte (`buf[i] ^= key[i % key.len()]`).
+* **Key transition:**
+  * Initial state (`WAITING_FOR_TOKEN`): uses the **dispatch key** to decode `GetPlayerTokenReq` and encrypt `GetPlayerTokenRsp`.
+  * After `GetPlayerTokenRsp` (which sends `secret_key_seed: u64`), the session derives a **4096-byte** XOR key via MT19937-64:
     1. `mt.seed(seed)`
     2. `mt.seed(mt.next_u64())`
-    3. Descartar 1 `mt.next_u64()`
-    4. Preencher 512 × `u64` em big-endian (`4096` bytes).
-  * Pacotes subsequentes usam essa chave de sessão (exceto respostas marcadas explicitamente com flag de dispatch).
-* **Layout do frame descriptografado (big-endian):**
+    3. Discard 1 `mt.next_u64()`
+    4. Fill 512 × `u64` in big-endian (`4096` bytes).
+  * Subsequent packets use this session key (except responses explicitly flagged as dispatch-keyed).
+* **Decrypted frame layout (big-endian):**
   * `0x4567` (`u16`), `cmd_id` (`u16`), `header_len` (`u16`), `body_len` (`u32`), `header`, `body`, `0x89AB` (`u16`).
 
-## 4. Sequência de Login e Entrada em Cena (`4.0.0`)
+## 4. Login & Scene Entry Sequence (`4.0.0`)
 
 1. `GetPlayerTokenReq (21228)` → `GetPlayerTokenRsp (2407)`
 2. `PlayerLoginReq (25842)` → `PlayerLoginRsp (29665)` + `PlayerDataNotify (2051)` + `StoreWeightLimitNotify (22706)` + `PlayerStoreNotify (4667)` + `AvatarDataNotify (29811)` + `OpenStateUpdateNotify (9279)` + `PlayerEnterSceneNotify (2783)`
@@ -40,7 +40,7 @@ Após o handshake, todos os datagramas carregam um ou mais segmentos KCP:
 5. `EnterSceneDoneReq (28690)` → `EnterSceneDoneRsp (24814)`
 6. `PostEnterSceneReq (5606)` → `PostEnterSceneRsp (7880)`
 
-## 5. Mapeamento de Campos Protobuf Verificados (`4.0.0`)
+## 5. Verified Protobuf Field Mappings (`4.0.0`)
 
 * **`PacketHead`**: `packet_id=1`, `client_sequence_id=3`, `enet_channel_id=4`, `enet_is_reliable=5`, `sent_ms=6`, `user_id=11`, `user_session_id=13`.
 * **`GetPlayerTokenRsp (2407)`**: `is_guest=2`, `account_uid=3`, `retcode=4`, `platform_type=5`, `uid=7`, `secret_key_seed=13`, `security_cmd_buffer=15`, `channel_id=259`, `client_version_random_key=678`, `reg_platform=1241`.

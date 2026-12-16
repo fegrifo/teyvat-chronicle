@@ -1,58 +1,58 @@
-# 07 — Estado Real das Falhas Observadas & Ground Truth (`7.2.0`)
+# 07 — Observed Failures & Ground Truth (`7.2.0`)
 
-Registro objetivo de tudo o que **não está funcionando** no estado atual do projeto, separando comportamento observado na tela, telemetria real em runtime (`native_bridge.log` + logs KCP do servidor) e evidências estáticas extraídas de `GenshinImpact.exe` (`7.2.0`).
+An objective record of everything that **does not work yet** in the current state of the project, separating on-screen behavior, live runtime telemetry (`native_bridge.log` + server KCP logs), and static evidence extracted from `GenshinImpact.exe` (`7.2.0`).
 
 ---
 
-## 1. Combate Visual, Barra de HP e Morte de Monstros (Slime da Praia `0x02001430`)
+## 1. Visual Combat, Monster HP Bars, and Monster Death (Beach Slime `0x02001430`)
 
-### O que falha na tela
-- O Slime ataca o jogador (`CombatInvoke arg_type=9` e `arg_type=19` chegam ao servidor), mas:
-  1. A **barra de HP do Slime não diminui** ao receber golpes.
-  2. **Números flutuantes de dano não aparecem**.
-  3. A **animação de morte não toca** e o **Slime não desaparece** da tela.
-  4. Após 2 hits, o servidor zera o HP (`hp=0.0/74.1`), marca o Slime como morto e passa a ignorar todos os golpes seguintes do cliente — deixando o Slime aparentemente **imortal** na tela e continuando a atacar.
+### What fails on screen
+- The Slime attacks the player (`CombatInvoke arg_type=9` and `arg_type=19` arrive at the server), but:
+  1. The **Slime's HP bar does not decrease** when hit.
+  2. **Floating damage numbers do not appear**.
+  3. The **death animation does not play** and the **Slime does not disappear** from the screen.
+  4. After 2 hits, the server zeros HP (`hp=0.0/74.1`), marks the Slime dead, and ignores subsequent client hits — leaving the Slime visually **immortal** on screen and still attacking.
 
-### Evidência observada nos logs e no binário `7.2.0`
+### Evidence from logs and the `7.2.0` binary
 - **`23211` (`EntityFightPropUpdateNotify`):**
-  - `pkt:23211_handler @ 0x14aa4d8c0` recebeu `eid(0x20)=0x02001430` e `map(0x18)=0x70008c07c80`.
-  - Testado em [`build_entity_fight_prop_pair_notify`](../crates/protocol/src/v7_2.rs#L2299-L2309) tanto com `fight_prop_map` no field `7` quanto no field `10` (candidato `0x14a2bf380`). **Nenhum dos dois atualizou a barra de HP do Slime na tela.**
-  - O motivo exato pelo qual `0x14aa4d8c0` → `0x1490f5da0` não reflete `CUR_HP` na barra do monstro permanece aberto (o `MapField` ou o `EntityManager` interno não está aplicando a alteração).
+  - `pkt:23211_handler @ 0x14aa4d8c0` received `eid(0x20)=0x02001430` and `map(0x18)=0x70008c07c80`.
+  - Tested in [`build_entity_fight_prop_pair_notify`](../crates/protocol/src/v7_2.rs#L2299-L2309) with `fight_prop_map` on both field `7` and field `10` (candidate `0x14a2bf380`). **Neither updated the Slime's HP bar on screen.**
+  - Why `0x14aa4d8c0` → `0x1490f5da0` does not reflect `CUR_HP` on the monster's HP bar remains open.
 - **`2257` (`EntityFightPropChangeReasonNotify`):**
-  - `pkt:2257_handler @ 0x14aa4e670` recebeu `eid(0x40)=0x02001430`, `inner(0x28)=0x0`, `f10=0x20000000001`.
-  - A classe `OFJJKLDK` (`0x500029bd060`, `TypeInfo` `0x1458b9d70` mapeado na tabela de `cmd_id=0x8d1`) possui `MergeFrom` em `0x154204e60` usando bitmask `u16` (`r15d - 0x5d16`) + `EncUint`/`EncFloat` + S-box (`0x14aefcdf0`), mas esse hook disparou apenas uma vez no boot (`pos=0 bytes=[]`), não nos pacotes KCP recebidos.
-  - Os valores/campos de `prop_delta` e `reason` em [`build_entity_fight_prop_change_reason_notify`](../crates/protocol/src/v7_2.rs#L2352-L2370) não estão gerando números de dano nem alteração visual de HP.
+  - `pkt:2257_handler @ 0x14aa4e670` received `eid(0x40)=0x02001430`, `inner(0x28)=0x0`, `f10=0x20000000001`.
+  - Class `OFJJKLDK` (`0x500029bd060`, `TypeInfo` `0x1458b9d70` mapped in the `cmd_id=0x8d1` table) has `MergeFrom` at `0x154204e60` using a `u16` bitmask (`r15d - 0x5d16`) + `EncUint`/`EncFloat` + S-box (`0x14aefcdf0`), though that hook fired only once at boot (`pos=0 bytes=[]`), not on incoming KCP packets.
+  - The current `prop_delta` and `reason` fields in [`build_entity_fight_prop_change_reason_notify`](../crates/protocol/src/v7_2.rs#L2352-L2370) do not produce damage numbers or visual HP changes.
 - **`7450` (`LifeStateChangeNotify`):**
-  - Inicialmente estava com tags invertidas (`entity_id` no field `10` caía em `+0x3c` e `+0x4c` ficava `0`).
-  - Após ajustar [`build_life_state_change_notify`](../crates/protocol/src/v7_2.rs#L2372-L2398) para o layout extraído de `0x150656640` (`entity_id` = field `4`, `source_entity_id` = field `7`, `die_type` = field `9`, `life_state` = field `10`), `pkt:7450_handler @ 0x14aa4df00` confirmou `life_state(0x3c)=2 eid(0x4c)=0x02001430 flag=33559600`.
-  - **Mesmo com `+0x3c = 2` e `+0x4c = 0x02001430`, o Slime não morreu na tela** (indicando dependência de outro campo, como `die_type`/HP zerado no cliente, ou rejeição interna em `0x154cc22c0` → `0x149d29a70`).
+  - Initially had swapped tags (`entity_id` on field `10` landed at `+0x3c` and `+0x4c` stayed `0`).
+  - After updating [`build_life_state_change_notify`](../crates/protocol/src/v7_2.rs#L2372-L2398) to the layout extracted from `0x150656640` (`entity_id` = field `4`, `source_entity_id` = field `7`, `die_type` = field `9`, `life_state` = field `10`), `pkt:7450_handler @ 0x14aa4df00` confirmed `life_state(0x3c)=2 eid(0x4c)=0x02001430 flag=33559600`.
+  - **Even with `+0x3c = 2` and `+0x4c = 0x02001430`, the Slime did not die on screen** (indicating dependency on another field such as `die_type`/client-side zero HP, or internal rejection inside `0x154cc22c0` → `0x149d29a70`).
 - **`1530` (`SceneEntityDisappearNotify`):**
-  - `pkt:1530_handler @ 0x14aa4de60` registrou `cnt=1 first_eid=0x02001430`, mas **`type(0x28)=1`**, mesmo o servidor enviando `disappear_type = 6` (`VISION_DIE`) no field `4` em [`build_entity_disappear_notify`](../crates/protocol/src/v7_2.rs#L1362-L1374).
-  - Isso prova que o field `4` não está mapeando para `+0x28` (`disappear_type`) em `1530` na `7.2.0` e/ou que `1530_handler` não está executando o despawn efetivo em `0x154cbfef0`.
+  - `pkt:1530_handler @ 0x14aa4de60` logged `cnt=1 first_eid=0x02001430`, but **`type(0x28)=1`**, even though the server sent `disappear_type = 6` (`VISION_DIE`) on field `4` in [`build_entity_disappear_notify`](../crates/protocol/src/v7_2.rs#L1362-L1374).
+  - This proves field `4` does not map to `+0x28` (`disappear_type`) in `1530` on `7.2.0` and/or `1530_handler` is not executing despawn in `0x154cbfef0`.
 
 ---
 
-## 2. Baús e Gadgets no Mundo (`4469` / `4303`)
+## 2. World Chests and Gadgets (`4469` / `4303`)
 
-- **O que falha na tela:** Não existem baús populados/interagíveis no mundo aberto.
-- **Evidência:** `pkt:4303_handler @ 0x14b32f180` (`GADGET_STATE_NOTIFY`) nunca disparou nos testes (`0` hits).
-- **Causa em aberto:** [`build_gadget_appear_notify`](../crates/protocol/src/v7_2.rs#L938-L995) e `SceneGadgetInfo` foram montados com tags de referência (`lunagc`) e não foram validados contra o `MergeFrom` real de `SceneGadgetInfo` / `GadgetStateNotify` na `7.2.0`, além do fluxo de streaming via `GadgetSpawns.json` / `SCENE_3_GRID` não estar produzindo gadgets interagíveis válidos no cliente.
-
----
-
-## 3. Estátua dos Sete, Quests e Progressão (`7876` / `9454` / `25666`)
-
-- **O que falha na tela:** A Estátua dos Sete não libera interação/ressonância; a sequência esperada de eventos da quest inicial do prólogo não está acontecendo de ponta a ponta.
-- **Lacunas conhecidas:**
-  - `QUEST_LIST_NOTIFY` (`7876`, hits em `0x153484d58`)
-  - `SCENE_POINT_UNLOCK_NOTIFY` (`9454`, hit em `0x153a4ca36`)
-  - `AVATAR_SKILL_DEPOT_CHANGE_NOTIFY` (`25666`, hits em `0x150809db0`)
-  - Nenhum desses pacotes teve seus *field numbers* e campos obrigatórios validados contra os `MergeFrom` reais da `7.2.0`, nem a sequência completa de estados de quest que destrava a Estátua foi reproduzida fielmente.
+- **What fails on screen:** No chests are populated/interactable in the open world.
+- **Evidence:** `pkt:4303_handler @ 0x14b32f180` (`GADGET_STATE_NOTIFY`) never fired during tests (`0` hits).
+- **Open cause:** [`build_gadget_appear_notify`](../crates/protocol/src/v7_2.rs#L938-L995) and `SceneGadgetInfo` were built using reference tags and have not been validated against `7.2.0` `MergeFrom` for `SceneGadgetInfo` / `GadgetStateNotify`, and `GadgetSpawns.json` / `SCENE_3_GRID` streaming is not yet producing valid interactable gadgets on the client.
 
 ---
 
-## 4. Artefatos & Estado Atual no Workspace
+## 3. Statue of the Seven, Quests, and Progression (`7876` / `9454` / `25666`)
 
-- **Dump da metadata descriptografada em disco:** `~/.local/share/teyvat-chronicle/client-runtime/metadata_decrypted_7.2.0.bin` (`49.336.320` bytes, base `0x50000001000`).
-- **Probes de pacote atualmente ativos em [crates/native-bridge/src/lib.rs](../crates/native-bridge/src/lib.rs):** `2257_MergeFrom`, `2257_handler`, `23211_handler`, `7450_handler`, `4303_handler`, `1530_handler`.
-- **Modificações em [crates/protocol/src/v7_2.rs](../crates/protocol/src/v7_2.rs):** `7450` ajustado para fields `4, 7, 9, 10` e `23211` alterado para field `10` (ambos insuficientes sozinhos para fazer o Slime morrer/atualizar HP na tela).
+- **What fails on screen:** The Statue of the Seven does not unlock interaction/resonance; the expected prologue quest event sequence does not execute end-to-end.
+- **Known gaps:**
+  - `QUEST_LIST_NOTIFY` (`7876`, hits at `0x153484d58`)
+  - `SCENE_POINT_UNLOCK_NOTIFY` (`9454`, hit at `0x153a4ca36`)
+  - `AVATAR_SKILL_DEPOT_CHANGE_NOTIFY` (`25666`, hits at `0x150809db0`)
+  - None of these packets have had their field numbers and required fields validated against `7.2.0` `MergeFrom` implementations, nor has the full quest state sequence that unlocks the Statue been reproduced faithfully.
+
+---
+
+## 4. Current Artifacts & Workspace State
+
+- **Decrypted metadata dump on disk (not in repo):** `~/.local/share/teyvat-chronicle/client-runtime/metadata_decrypted_7.2.0.bin` (`49,336,320` bytes, base `0x50000001000`).
+- **Active packet probes in [crates/native-bridge/src/lib.rs](../crates/native-bridge/src/lib.rs):** `2257_MergeFrom`, `2257_handler`, `23211_handler`, `7450_handler`, `4303_handler`, `1530_handler`.
+- **Modifications in [crates/protocol/src/v7_2.rs](../crates/protocol/src/v7_2.rs):** `7450` adjusted to fields `4, 7, 9, 10` and `23211` switched to field `10` (both insufficient on their own to update HP or kill the Slime on screen).

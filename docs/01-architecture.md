@@ -1,56 +1,56 @@
-# 01 — Arquitetura Técnica
+# 01 — Technical Architecture
 
-## Visão Geral
+## Overview
 
-O projeto utiliza o **cliente original compatível** fornecido pelo usuário apenas como motor de renderização, física, combate e áudio. Toda a inteligência de campanha, persistência, rede e regras de jogo roda localmente em um binário **Rust** dividido em três camadas desacopladas.
+The project uses the **user-supplied compatible client** strictly as a rendering, physics, combat, and audio engine. All campaign logic, persistence, networking, and game rules run locally in a **Rust** workspace split into decoupled layers.
 
 ```text
 +---------------------------------------------------------------+
 |                         LAUNCHER (Rust)                       |
-|  - Seleção da pasta do jogo (somente leitura)                 |
-|  - Gerenciador de perfis / campanhas (.db / .dat)             |
-|  - Inicialização do servidor local + redirecionamento em RAM  |
+|  - Game folder selection (read-only)                          |
+|  - Profile / campaign manager (.db / .dat)                    |
+|  - Local server startup + runtime redirection                 |
 +-------------------------------+-------------------------------+
                                 |
                                 v
 +---------------------------------------------------------------+
 |                    PROTOCOL ADAPTER (crates/protocol)         |
-|  - HTTP Dispatch / Login local                                |
-|  - Servidor UDP / KCP + Criptografia de sessão (XOR / RSA)    |
-|  - Serialização / Desserialização Protobuf (por versão-alvo)  |
-|  - Traduz pacotes do cliente <-> eventos internos do Core     |
+|  - Local HTTP Dispatch / Login                                |
+|  - UDP / KCP server + session encryption (XOR / RSA)          |
+|  - Protobuf serialization / deserialization (per target ver)  |
+|  - Translates client packets <-> Core internal events         |
 +-------------------------------+-------------------------------+
                                 |
                                 v
 +---------------------------------------------------------------+
 |                      GAME CORE (crates/core)                  |
-|  - 100% agnóstico à versão do cliente                         |
-|  - Linha do tempo de patches (1.0 -> 1.1 -> 1.2 -> ...)       |
-|  - Regras: Resina livre, Reset semanal, Gacha cronológico     |
-|  - Estado de mundo, Quests, Inventário, Co-op LAN             |
-|  - Persistência: SQLite (WAL) + Export/Import portátil (.dat) |
+|  - 100% client-version agnostic                               |
+|  - Patch timeline (1.0 -> 1.1 -> 1.2 -> ...)                  |
+|  - Rules: free resin, weekly reset, chronological gacha       |
+|  - World state, quests, inventory, LAN Co-op                  |
+|  - Persistence: SQLite (WAL) + portable export/import (.dat)  |
 +---------------------------------------------------------------+
 ```
 
-## Por que essa separação é obrigatória
+## Why This Separation Is Mandatory
 
-1. **Independência de versão:** O protocolo de rede (`CmdIds`, layout de Protobufs e criptografia) muda entre versões do cliente. Isolar isso em `crates/protocol` garante que, ao suportar uma versão mais nova no futuro, toda a lógica de campanha, regras e saves do `crates/core` permaneça intacta.
-2. **Cliente fixo como estratégia inicial:** Em vez de tentar acompanhar todas as versões simultaneamente, o projeto escolhe **uma única versão-alvo consolidada (`4.0.0` / `REL4.0.1`)** e simula a progressão histórica (1.0 em diante) **no servidor**, liberando regiões, personagens, banners e quests gradualmente.
-3. **Exclusão permanente de Miliastra:** Nenhuma camada (`launcher`, `crates/protocol` ou `crates/core`) deve exigir arquivos, implementar pacotes ou exibir ícones/entradas de interface relacionados a Miliastra — mesmo ao adicionar adaptadores para versões futuras do cliente.
+1. **Version independence:** Network protocols (`CmdIds`, Protobuf layouts, and encryption) change across client versions. Isolating them in `crates/protocol` ensures `crates/core` campaign logic, rules, and saves remain intact across client upgrades.
+2. **Version-agnostic progression:** Instead of tracking every client version simultaneously, the server simulates historical progression (`1.0` onward) via `TimelinePhase`, unlocking regions, characters, banners, and quests gradually.
+3. **Permanent Miliastra exclusion:** No layer (`launcher`, `crates/protocol`, or `crates/core`) should ever require files, implement packets, or expose UI entries related to Miliastra.
 
-## Estratégia de Persistência (SQLite WAL + `.dat`)
+## Persistence Strategy (SQLite WAL + `.dat`)
 
-- **Durante o jogo:** Cada campanha/conta local usa um banco **SQLite em modo WAL** (*Write-Ahead Logging*). Isso garante leituras/escritas concorrentes sem travamentos, integridade contra quedas de energia e latência de sub-milissegundo.
-- **Portabilidade (`.dat`):** O launcher oferece exportação/importação da campanha para um formato de arquivo único `.dat` (estruturado e versionado) para facilitar backups, compartilhamento de saves ou edição avançada opcional pelo usuário.
+- **During gameplay:** Each local campaign/account uses an **SQLite database in WAL mode** (*Write-Ahead Logging*), providing concurrent reads/writes without stalls, crash safety, and sub-millisecond latency.
+- **Portability (`.dat`):** The launcher supports exporting/importing campaigns to a single versioned `.dat` file for backups, sharing saves, or optional advanced editing.
 
-## Como lidar com dados estáticos sem distribuir assets
+## Handling Static Data Without Distributing Assets
 
-O servidor precisa saber quais IDs de itens, personagens, monstros e quests existem. Como não distribuímos `ExcelBinOutput` nem `BinOutput` no repositório:
+The server needs to know which item, character, monster, and quest IDs exist. Since `ExcelBinOutput` and `BinOutput` are never redistributed in this repository:
 
-- O projeto mantém apenas **schemas de leitura** e **definições próprias de campanha** (ex: quais IDs pertencem a qual "Era/Patch" da campanha, tabelas de peso de gacha cronológico e regras de reset semanal).
-- Na primeira configuração da pasta do jogo, um **extrator/indexador local** (parte do launcher) lê os metadados necessários diretamente da cópia do usuário (ou de um pacote de dados gerado localmente por ele) e popula o índice local do servidor.
+- The project stores only **read schemas** and **campaign definitions** (e.g., which IDs belong to which era/patch, chronological gacha weight tables, and weekly reset rules).
+- On first setup, a **local extractor/indexer** reads the required metadata directly from the user's local resources directory and populates the local index.
 
-## Modo Co-op / LAN
+## Co-op / LAN Mode
 
-- Por padrão, o servidor escuta apenas em `127.0.0.1` (single-player offline).
-- Ao ativar o modo **Host LAN**, o servidor passa a aceitar conexões na rede local (`0.0.0.0:<porta>`) para que outros jogadores com a mesma versão do cliente e apontando para o IP do host entrem na sessão de mundo (`World`/`Scene`).
+- By default, the server binds to `127.0.0.1` (single-player offline).
+- When **Host LAN** is enabled, the server binds to `0.0.0.0:<port>` so other players on the same LAN with a matching client version can join the host's world session (`World`/`Scene`).

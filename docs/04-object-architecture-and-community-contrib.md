@@ -1,61 +1,59 @@
-# Arquitetura Orientada a Objetos, Previsão Espacial e Contribuição Comunitária
+# 04 — Object-Oriented Architecture, Spatial Prediction & Community Contributions
 
-Este documento registra as decisões e ideias de evolução discutidas para o **Teyvat Chronicle**, visando simplificar a manutenção, acelerar a implementação de conteúdo do mundo/missões e permitir contribuições fáceis da comunidade.
-
----
-
-## 1. Migração de Banco de Dados (SQLite) para Objetos + Arquivos Diretos
-
-### Motivação
-- Em um servidor focado em single-player/co-op local, manter schema SQL, migrations e queries para cada estado de entidade gera atrito desnecessário.
-- O cliente espera um modelo vivo de mundo, cena, equipe e entidades — muito mais natural de representar como objetos/structs tipados em memória.
-
-### Estrutura Proposta
-1. **Runtime Orientado a Objetos (em memória):**
-   - `World`, `Scene`, `Player`, `Avatar`, `SceneEntity` (mobs, animais, coletáveis, NPCs, gadgets, pontos de teleporte), `QuestState` e `Inventory` como objetos vivos em RAM com métodos próprios (`player.unlock_point()`, `scene.spawn_group()`, `avatar.heal()`, `player.consume_stamina()`).
-2. **Dados Estáticos Direto de Arquivos:**
-   - Ler `ExcelBinOutput`, `BinOutput` e `Scripts/Scene/...` sob demanda diretamente dos arquivos locais da versão (apenas os grupos da cena/área ativa), eliminando a necessidade de empacotar `resources.db`.
-3. **Saves em Arquivos (sem SQLite):**
-   - Persistir cada campanha em arquivo/pasta própria (ex.: JSON ou binário versionado) usando escrita atômica (`.tmp` → rename) ao deslogar e em marcos críticos (teleporte, missão, gacha, desbloqueio).
-   - Benefícios: zero migrations, saves portáveis e legíveis, edição e depuração triviais.
+This document records design decisions and evolution ideas for **Teyvat Chronicle** aimed at simplifying maintenance, accelerating world/quest content implementation, and enabling community contributions.
 
 ---
 
-## 2. Previsão de Interações Baseada em Objetos e Coordenadas `(x, y, z)`
+## 1. Moving from Rigid Tables to Objects + Direct Files
 
-### Ideia Central
-Usar a posição em tempo real do jogador combinada aos objetos já existentes nos scripts (`Scripts/Scene/...` e `ExcelBinOutput`) para **prever, disparar e mapear** interações automaticamente — inclusive eventos/missões que nem projetos de referência como o `LunaGC` implementam completamente.
+### Motivation
+- In a server focused on single-player/local Co-op, maintaining SQL schemas, migrations, and queries for every entity state creates unnecessary friction.
+- The client expects a live model of the world, scene, party, and entities — naturally represented as typed in-memory objects/structs.
 
-### Fluxo Técnico
-1. **Telemetria de Posição ao Vivo:**
-   - Decodificar continuamente `(x, y, z)` e rotação do jogador a partir de `UnionCmdNotify (24007)`.
-   - Expor `/chronicle/state` no servidor HTTP local (`127.0.0.1:8088`).
-2. **HUD Diagnóstico no Overlay `Ctrl+K` (`Astrolabe.dll`):**
-   - Exibir na tela em tempo real:
-     - `scene_id` e coordenadas exatas `(x, y, z)` do personagem;
-     - Os grupos Lua, `regions`, `triggers`, NPCs e missões mais próximos daquele ponto;
-     - Últimos pacotes `RX` não tratados enviados pelo cliente.
-3. **Motor Espacial por Proximidade:**
-   - Indexar os grupos da cena ativa por coordenada/bloco em memória.
-   - Ao entrar no raio de um grupo:
-     - **Spawn dinâmico** de mobs, animais, coletáveis, baús e NPCs via `SceneEntityAppearNotify`;
-     - **Disparo de eventos/missões** (`ENTER_REGION`, diálogos, cutscenes) quando o jogador alcança a coordenada esperada.
-4. **Mapeamento Assistido de Missões Faltantes:**
-   - Quando um evento de história não existir nos scripts ou estiver incompleto, o jogador anda até o local exato onde o evento deveria acontecer (conferindo em vídeos de referência da missão se necessário), lê a coordenada `(x, y, z)` e o grupo/quest no `Ctrl+K`, e registra um objeto declarativo de evento (`{ scene_id, pos, radius, quest_id, actions }`).
+### Proposed Structure
+1. **Object-Oriented Runtime (in memory):**
+   - `World`, `Scene`, `Player`, `Avatar`, `SceneEntity` (mobs, fauna, gatherables, NPCs, gadgets, teleport points), `QuestState`, and `Inventory` as live objects in RAM with direct methods (`player.unlock_point()`, `scene.spawn_group()`, `avatar.heal()`, `player.consume_stamina()`).
+2. **Static Data Directly from Files:**
+   - Load `ExcelBinOutput`, `BinOutput`, and `Scripts/Scene/...` on demand directly from the user's local resources directory.
+3. **Portable Saves:**
+   - Persist campaigns via SQLite WAL + atomic `.dat` snapshots.
 
 ---
 
-## 3. Contribuição Comunitária Assistida por IA (`HOW_TO_EASY_CONTRIBUTE.md`)
+## 2. Coordinate-Based Interaction Prediction `(x, y, z)`
 
-Inspirado diretamente no modelo do [HOW_TO_EASY_CONTRIBUTE.md](`HOW_TO_EASY_CONTRIBUTE.md`) do projeto `signcraft`:
+### Core Idea
+Combine real-time player coordinates with objects defined in scene scripts (`Scripts/Scene/...` and `ExcelBinOutput`) to **predict, trigger, and map** interactions automatically.
 
-### Como Funciona
-1. **Prompt Padronizado Multi-idioma:**
-   - Um arquivo `HOW_TO_EASY_CONTRIBUTE.md` na raiz do repositório com instruções curtas e um prompt pronto para copiar/colar em IAs de ponta conectadas ao fork GitHub do contribuidor.
-   - **Parte 0:** verifica automaticamente clone/fork/permissões e guia iniciantes passo a passo no idioma deles.
-   - **Parte 1:** exige leitura das regras (`docs/`, `02-legal-and-cleanroom.md`), gate de clean-room/escopo, análise no código real e aprovação de 2–3 cenários antes de editar código.
-   - **Parte 2:** define fronteiras claras (protegendo o core de rede/crypto/KCP/launcher e isolando contribuições em módulos declarativos de **eventos, missões, grupos de cena, NPCs e interações**), exige zero-panic/testes (`cargo test --workspace`) e abre branch/PR no fork.
-   - **Parte 3:** gera um checklist manual de teste (`docs/review-checklists/<topico>.md`) e uma descrição pronta de PR.
-2. **Sinergia com o `Ctrl+K`:**
-   - O contribuidor só precisa jogar até encontrar o ponto quebrado (um diálogo travado, evento de missão que não dispara, mob/coletável ausente), copiar os dados do `Ctrl+K` (`scene_id`, `(x, y, z)`, grupo/quest próximo, `cmd_id`s) + o comportamento esperado e colar no prompt.
-   - Como cada evento/missão fica em arquivos/objetos isolados, dezenas de contribuidores podem mapear missões e regiões em paralelo sem conflitos no core.
+### Technical Flow
+1. **Live Position Telemetry:**
+   - Continuously decode `(x, y, z)` and rotation from `UnionCmdNotify`.
+   - Expose `/chronicle/state` on the local HTTP server (`127.0.0.1:8088`).
+2. **Diagnostic HUD in the `Ctrl+K` Overlay (`Astrolabe.dll`):**
+   - Display in real time:
+     - `scene_id` and exact `(x, y, z)` coordinates;
+     - Nearby Lua groups, `regions`, `triggers`, NPCs, and quests;
+     - Recent unhandled `RX` packets sent by the client.
+3. **Proximity Spatial Engine:**
+   - Index active scene groups by coordinate/cell in memory.
+   - When entering a group's radius:
+     - **Dynamic spawning** of mobs, fauna, gatherables, chests, and NPCs via `SceneEntityAppearNotify`;
+     - **Event/quest triggering** (`ENTER_REGION`, dialogues, cutscenes) when the player reaches the expected coordinate.
+4. **Assisted Mapping of Missing Events:**
+   - When a story event is missing or incomplete, the player walks to the exact spot where it should occur, reads `(x, y, z)` and nearby group/quest IDs in `Ctrl+K`, and logs a declarative marker.
+
+---
+
+## 3. AI-Assisted Community Contributions (`HOW_TO_EASY_CONTRIBUTE.md`)
+
+Inspired by the `HOW_TO_EASY_CONTRIBUTE.md` workflow from `signcraft`:
+
+### How It Works
+1. **Standardized Multi-Language Prompt:**
+   - A `HOW_TO_EASY_CONTRIBUTE.md` file with short instructions and a ready-to-paste prompt for contributors' AI tools connected to their GitHub fork.
+   - **Part 0:** verifies clone/fork/permissions and guides beginners step-by-step in their language.
+   - **Part 1:** enforces reading project rules (`docs/`, `02-legal-and-cleanroom.md`), clean-room/scope checks, codebase analysis, and scenario approval before editing.
+   - **Part 2:** defines strict boundaries (protecting core networking/crypto/KCP/launcher and isolating contributions to declarative **events, quests, scene groups, NPCs, and interactions**), requires `cargo test --workspace` with zero panics, and opens a branch/PR.
+   - **Part 3:** generates a manual test checklist (`docs/review-checklists/<topic>.md`) and a PR description.
+2. **Synergy with `Ctrl+K`:**
+   - Contributors simply play until hitting a broken point, copy the `Ctrl+K` telemetry (`scene_id`, `(x, y, z)`, nearby group/quest, `cmd_id`s) + expected behavior, and paste it into the prompt.
