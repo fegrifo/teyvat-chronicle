@@ -1,7 +1,7 @@
 # Teyvat Chronicle (WIP)
 
 > **Status: Work In Progress (WIP)**  
-> This repository is an experimental Rust project comprising a local/offline server, launcher, and IL2CPP native bridge aimed at interoperability research with the **7.2.0** client. **It is not playable end-to-end yet** — see [docs/07-known-failures-and-ground-truth.md](docs/07-known-failures-and-ground-truth.md) for an honest record of what currently works and what still fails at runtime.
+> This repository is an experimental Rust project comprising a local/offline server, launcher, and IL2CPP native bridge aimed at interoperability research with the **7.2.0** client. **It is not playable end-to-end yet**.
 
 ## What This Project Is
 
