@@ -41,15 +41,6 @@ Even in WIP state, the project achieved concrete reverse-engineering and runtime
 
 ---
 
-## Known Limitations (Current State)
-
-Critical gaps remain and are tracked in [docs/07-known-failures-and-ground-truth.md](docs/07-known-failures-and-ground-truth.md):
-
-- Monster visual HP bars (`23211`), floating damage numbers (`2257`), death animations (`7450`), and entity despawn (`1530`) do not yet update properly on screen during live combat.
-- World chests/gadgets (`4469` / `4303`), Statue of the Seven activation, and the full prologue quest chain (`7876` / `9454` / `25666`) still require field-number validation against `7.2.0` `MergeFrom` implementations.
-
----
-
 ## Required Resources & Where to Place Them
 
 This repository **does not include** any proprietary game files (binaries, Excels, scene scripts, keys, or saves). To run the server, data-dependent integration tests, and launcher, supply your own **7.2.0** files in the directories below:
